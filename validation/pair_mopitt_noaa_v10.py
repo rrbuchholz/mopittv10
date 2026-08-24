@@ -26,10 +26,11 @@ retrievals of CO.
 import glob # for listing files
 import pandas as pd
 import numpy as np
-#import xarray as xr
+import xarray as xr
 from scipy import interpolate              # for vertical interpolation
 import re   # Fore regular expression matching
 import h5py # to open MOPITT he5 file
+#import netCDF4 as nc # to open netCDF files
 import sys  # for sys.exit()
 
 
@@ -427,10 +428,21 @@ for profile in aircraft_filtered:
     ap_logprof = np.log10(ap_vmrprof)
 
     #---------------------------------
-    #--- Build pressure profile array
+    #--- Build pressure profile array for interpolation
+    # Aircraft and MERRA layer values are averages for the whole box, centred at an altitude,
+    # while MOPITT values are averages described for the whole box above level value.
+    # Therefore, we need to interp MOPITT pressures to mid-box locations in order to
+    # interpolate the aircraft and MERRA profiles correctly.
     sat_pressure_array = np.full_like(colm_avkrn, np.nan)
-    sat_pressure_array[:,0] = psfc
-    sat_pressure_array[:,1:10] = prs
+    sat_pressure_array[:,0] = 900 + (psfc-900)/2
+    sat_pressure_array[:,1:9] = prs[0:8] - 50
+    # top level stops at 26 hPa
+    sat_pressure_array[:,9] = 87.
+
+    #if (psfc-900) < 0 :
+    #    print('Surface pressure lower than 900 hPa, skipping for now: psurf=' + psfc)
+    #    print('---------------')
+    #    continue
 
     #---------------------------------
     #--- use MERRA2 water vapor
@@ -445,6 +457,19 @@ for profile in aircraft_filtered:
         MERRA_missing.append(profile)
         print('---------------')
         continue
+
+    (print(MERRA_file[0]))
+
+
+    #with nc.Dataset(ncfile, 'r') as ds:
+    #    lev = ds.variables['lev'][:]      # Pressure levels (42 levels, 1000-0.1 hPa)
+    #    lat = ds.variables['lat'][:]      # Latitude (361 points, -90 to 90)
+    #    lon = ds.variables['lon'][:]      # Longitude (576 points, -180 to 179.375)
+    #    pechum = ds.variables['QV'][:]   # Specific humidity (kg/kg), shape: (lon, lat, lev, time)
+                
+    #nlev = len(lev)
+
+    sys.exit()
 
     #---------------------------------
     #--- adjust aircraft to 10 layers
@@ -506,7 +531,7 @@ for profile in aircraft_filtered:
     #                [15] SNR6R [16-20] five_anomaly_flags [21-22] two_cloud_diagnostics
 
     for d in range(len(mopitt_colocated)):
-        print(d)
+        #print(d)
         metadata_line = (
             f"{pxsttrk[d][0]:4d}"
             f"{pxsttrk[d][1]:4d}"

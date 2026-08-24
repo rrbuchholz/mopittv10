@@ -1,5 +1,6 @@
 # Custom local code hiding
 validation/validation_pairing/
+validation/validation_pairing_idl/
 images
 
 # Byte-compiled / optimized / DLL files
