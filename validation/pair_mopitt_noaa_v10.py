@@ -30,7 +30,7 @@ import xarray as xr
 from scipy import interpolate              # for vertical interpolation
 import re   # Fore regular expression matching
 import h5py # to open MOPITT he5 file
-#import netCDF4 as nc # to open netCDF files
+import netCDF4 as nc # to open netCDF files
 import sys  # for sys.exit()
 
 
@@ -417,15 +417,6 @@ for profile in aircraft_filtered:
     snr6a[rad_6A < 0.] = -999.
     snr6r[rad_6A < 0.] = -999.
 
-    #---------------------------------
-    #--- process each matched pixel
-    # convert both retrieval and a priori profile to log-VMR
-
-    rtv_vmrprof = np.column_stack((rtvsfvmr[:, 0], rtvprof[:,0:10,0]))
-    rtv_logprof = np.log10(rtv_vmrprof)
-
-    ap_vmrprof = np.column_stack((apsfvmr[:, 0], approf[:,0:10,0]))
-    ap_logprof = np.log10(ap_vmrprof)
 
     #---------------------------------
     #--- Build pressure profile array for interpolation
@@ -439,10 +430,36 @@ for profile in aircraft_filtered:
     # top level stops at 26 hPa
     sat_pressure_array[:,9] = 87.
 
-    #if (psfc-900) < 0 :
-    #    print('Surface pressure lower than 900 hPa, skipping for now: psurf=' + psfc)
+
+    print(sat_pressure_array)
+
+    #---------------------------------
+    #--- Correct for surface pressures below 900 and 800
+    pressure_flag_calcs = np.full_like(sat_pressure_array, np.nan)
+    adj_pressure_array = np.full_like(sat_pressure_array, np.nan)
+
+    pressure_flag_calcs[:,9] = psfc[:]
+    for z in range (0, 9):
+        pressure_flag_calcs[:,z] = psfc[:] - prs[z]
+    print(pressure_flag_calcs)
+    #sys.exit()
+
+    #print(any(psfc-1600))
+    #if any(psfc-1600):
+    #    print('Surface pressure lower than 900 hPa, skipping for now: psurf=')
     #    print('---------------')
     #    continue
+
+    #---------------------------------
+    #--- process each matched pixel
+    # convert both retrieval and a priori profile to log-VMR
+
+    rtv_vmrprof = np.column_stack((rtvsfvmr[:, 0], rtvprof[:,0:10,0]))
+    rtv_logprof = np.log10(rtv_vmrprof)
+
+    ap_vmrprof = np.column_stack((apsfvmr[:, 0], approf[:,0:10,0]))
+    ap_logprof = np.log10(ap_vmrprof)
+
 
     #---------------------------------
     #--- use MERRA2 water vapor
@@ -460,14 +477,16 @@ for profile in aircraft_filtered:
 
     (print(MERRA_file[0]))
 
-
-    #with nc.Dataset(ncfile, 'r') as ds:
-    #    lev = ds.variables['lev'][:]      # Pressure levels (42 levels, 1000-0.1 hPa)
+    MERRA_in = xr.open_dataset(MERRA_file[0])
+    with nc.Dataset(MERRA_file[0], 'r') as ds:
+        lev = ds.variables['lev'][:]      # Pressure levels (42 levels, 1000-0.1 hPa)
     #    lat = ds.variables['lat'][:]      # Latitude (361 points, -90 to 90)
     #    lon = ds.variables['lon'][:]      # Longitude (576 points, -180 to 179.375)
     #    pechum = ds.variables['QV'][:]   # Specific humidity (kg/kg), shape: (lon, lat, lev, time)
                 
-    #nlev = len(lev)
+    nlev = len(lev)
+
+    print(nlev)
 
     sys.exit()
 

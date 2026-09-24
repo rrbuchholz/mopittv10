@@ -234,7 +234,7 @@ pro val_L2_v10_noaa
 
       ; create file for individual comparisons
       ;;;;;;;;;;;;;;; Validation V10 ;;;;;;;;;;;;
-      outfile = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/validation/validation_pairing/val_L2_v10.L2V19.9.2.' + sitecodes(isite) + '.' + profyr + profmo + profdy + '.' + profhr + profmn + '.50km.dat'
+      outfile = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/validation/validation_pairing_idl/val_L2_v10.L2V19.9.2.' + sitecodes(isite) + '.' + profyr + profmo + profdy + '.' + profhr + profmn + '.50km.dat'
 
 
       openw, 1, outfile
@@ -430,6 +430,18 @@ pro val_L2_v10_noaa
           ; print, 'dthrs = ', abs(dthrs), ', dthrsmax = ', dthrsmax
 
           ;print, 'dist = ', dist, ', distmax = ', distmax
+
+         if (abs(dthrs) gt dthrsmax) then begin
+         ;  if (dist le distmax) then begin
+            print, '*** Outside 12 hour threshold'
+         ;   endif
+          endif
+
+         if (abs(dthrs) le dthrsmax) then begin
+         ;  if (dist le distmax) then begin
+            print, '--- Inside 12 hour threshold'
+         ;   endif
+          endif
 
          ;if (abs(dthrs) le dthrsmax) then begin
          ;  if (dist le distmax) then begin
