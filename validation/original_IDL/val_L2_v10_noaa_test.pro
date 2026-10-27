@@ -18,7 +18,9 @@ pro val_L2_v10_noaa
 
 ; V10 test runs
 ; hip and nsa missing
-  sitecodes = ['bne']
+ ; sitecodes = ['aao','acg','act','bne','car','cma','crv','dnd','esp','etl','haa','hfm','hil','hip','lef','nha','nsa','pfa','rta','sca','sgp','tgc','thd','tom','wbi','wgc']
+  ;sitecodes = ['aao','acg','act','bao','bgi','bne','car','cma','cob','dnd','eco','esp','etl','ftl','fwi','haa','hfm','hil','hip','how','inx','lef','mci','mmp','mow','mrc','nha','nsa','nsk','oil','pfa','rta','s2k','san','sca','sgp','tgc','thd','tom','ulb','wbi','wgc']
+  sitecodes = ['car']
 
   nsites = n_elements(sitecodes)
 
@@ -140,13 +142,16 @@ pro val_L2_v10_noaa
 
       ;spawn, 'ls /MOPITT/project/datasets/merra2-nc4/' + profyr + profmo + '/' + 'svc_MERRA2_???.inst6_3d_ana_Np.' + profyr + profmo + profdy + '.nc4', allfiles
 
-      spawn, 'ls /MOPITT/project/datasets/merra2-nc4/Rebecca/3D/'+ 'svc_MERRA2_???.inst6_3d_ana_Np.' + profyr + profmo + profdy + '.nc4', allfiles
+      spawn, 'ls /net/modeling2/IASI/MERRA/' + profyr + profmo + '/' + 'svc_MERRA2_???.inst6_3d_ana_Np.' + profyr + profmo + profdy + '.nc4', allfiles
+
+      ;spawn, 'ls /MOPITT/project/datasets/merra2-nc4/Rebecca/3D/'+ 'svc_MERRA2_???.inst6_3d_ana_Np.' + profyr + profmo + profdy + '.nc4', allfiles
 
 
       ncfile = allfiles(0)
       if (file_test(ncfile) ne 1) then begin
         print, 'merra file not found'
-        stop
+        continue
+        ;stop
       endif
 
       ;    print, ncfile
@@ -196,11 +201,13 @@ pro val_L2_v10_noaa
 
       endfor
 
+
       ; interpolate MERRA-2 H2O VMR profile to validation profile
       ; grid (can't interpolate to in-situ levs at 1020, 1040, or 1060 hPa)
 
       valprs32 = valprs(0:31)
       vmrh2o = interpol(vmr,lev,valprs32)
+
 
       ; convert dry-air mole fraction VMR to moist-air mole fraction VMR
 
@@ -211,6 +218,7 @@ pro val_L2_v10_noaa
       valvmr(32) = valvmr(32)*(1. - vmrh2o(31))
       valvmr(33) = valvmr(33)*(1. - vmrh2o(31))
       valvmr(34) = valvmr(34)*(1. - vmrh2o(31))
+
 
       ;;;;;;;;;;;;;;;;;;;;; end of new code ;;;;;;;;;;;;;;;;;;;;
 
@@ -431,21 +439,27 @@ pro val_L2_v10_noaa
 
           ;print, 'dist = ', dist, ', distmax = ', distmax
 
-         if (abs(dthrs) gt dthrsmax) then begin
+         ;if (abs(dthrs) gt dthrsmax) then begin
          ;  if (dist le distmax) then begin
-            print, '*** Outside 12 hour threshold'
+         ;   print, '*** Outside 12 hour threshold', dthrs
          ;   endif
-          endif
-
-         if (abs(dthrs) le dthrsmax) then begin
-         ;  if (dist le distmax) then begin
-            print, '--- Inside 12 hour threshold'
-         ;   endif
-          endif
+         ; endif
 
          ;if (abs(dthrs) le dthrsmax) then begin
          ;  if (dist le distmax) then begin
-         ;   print, 'Inside radius threshold'
+         ;   print, '--- Inside 12 hour threshold'
+         ;   endif
+         ; endif
+
+         ;if (abs(dthrs) le dthrsmax) then begin
+         ;  if (dist le distmax) then begin
+         ;   print, '---Inside radius threshold'
+         ;   endif
+         ; endif
+
+         ;if (abs(dthrs) le dthrsmax) then begin
+         ;  if (dist gt distmax) then begin
+         ;   print, '*** Outside radius threshold', dist
          ;   endif
          ; endif
 
@@ -588,6 +602,7 @@ pro val_L2_v10_noaa
                 print, 'negative values in retrieved VMR profile'
                 stop
               endif
+
 
               logvalvmr = alog10(valvmrint)
 

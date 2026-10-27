@@ -40,8 +40,8 @@ import sys  # for sys.exit()
 
 #--- NOAA file location
 #--- all data (https://doi.org/10.5281/zenodo.20147785)
-noaa_folder = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/sample_data/NOAA/'
-#noaa_folder = '/home/buchholz/MOPITTv10/MOPITT_Validation/aircraft_profile_CO_data/NOAA/'
+#noaa_folder = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/sample_data/NOAA/'
+noaa_folder = '/home/buchholz/MOPITTv10/MOPITT_Validation/aircraft_profile_CO_data/NOAA/'
 aircraft_files = sorted(glob.glob(noaa_folder+"/*/*.asc"))
 
 #--- MOPITTv10 file location
@@ -49,7 +49,8 @@ mopitt_folder = '/MOPITT/V10T/Archive/L2/'
 #mopitt_folder = '/MOPITT/VALIDATION/ArchiveV10T/L2_9/'
 
 #--- MERRA2 file location
-merra_folder = '/MOPITT/project/datasets/merra2-nc4/Rebecca/3D/'
+#merra_folder = '/MOPITT/project/datasets/merra2-nc4/Rebecca/3D/'
+merra_folder = '/net/modeling2/IASI/MERRA/'
 
 #--- Outfile name template
 outfile_name_prefix = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/validation/validation_pairing/val_L2_v10.L2V19.9.2.'
@@ -149,14 +150,40 @@ def load_meta(datafile):
     return aircraft_meta_array
 
 
-def calc_moist_vmr(datafile):
+def calc_h2o_vmr(input_MERRA, output_press):
     
     '''
-    Function that loads and uses MERRA2 data to create wet CO profiles
-    from the aircraft profile
+    Function that uses MERRA2 data to create water vapor content
     
     '''
 
+    # Daily Mean and convert H2O kg/kg to VMR profile (ppv)
+    # divide by ratio of the molecular weight of water vapor to the
+    # molecular weight of dry air (18.016 / 28.966 ≈ 0.622)
+    daily_spechum_profile = input_MERRA.mean(dim='time')/0.622
+
+    # interpolate MERRA-2 H2O VMR profile to validation profile
+    # grid (can't interpolate to in-situ levs for the 
+    # bottom 3 layers: 1020, 1040, or 1060 hPa)
+    # So repeat the 1000 hPa level value for those
+
+    # Note, aircraft profiles start (index 0)
+    # at top of atmosphere,
+    # while MERRA starts at the surface
+
+    #regrid
+    f_vmr = interpolate.interp1d(daily_spechum_profile[::-1]['lev'].values, daily_spechum_profile[::-1], kind='linear', fill_value="extrapolate")
+    regrid_merra = f_vmr(output_press)
+
+    for j in range(len(regrid_merra)):
+        if (np.isnan(regrid_merra[j])):
+            print('*** Replacing MERRA nan value')
+            regrid_merra[j] = regrid_merra[j-1]
+
+    vmrh2o = pd.array(regrid_merra)
+    vmrh2o.index = aircraft_filtered[profile].index
+
+    return vmrh2o
 
 def distance(lat1, lon1, reflat, reflon):
     
@@ -180,7 +207,7 @@ def distance(lat1, lon1, reflat, reflon):
     dlon = reflon_r - lon1_r
     a = sin(dlat/2)**2 + cos(lat1_r) * cos(reflat_r) * sin(dlon/2)**2
     c = 2 * atan2(sqrt(a), sqrt(1-a))
-    R = 6371.0  # Earth radius in km
+    R = 6378.145  # Earth radius in km
     return R * c
 
 
@@ -213,17 +240,17 @@ def vertical_regrid(input_press, input_values, output_press):
 #--- load aircraft files
 count = 0
 
-for file in aircraft_files[0:5]:
-#for file in aircraft_files:
+#for file in aircraft_files[0:5]:
+for file in aircraft_files:
     profile_ID = get_location_name(file)
 
     if count == 0:
-        #print('collecting first aircraft profile record: '+profile_ID)
+        print('collecting first aircraft profile record: '+profile_ID)
         aircraft_full_array = load_profiles(file)
         aircraft_full_meta = load_meta(file)
         count += 1
     else:
-        #print('collecting aircraft profile: '+profile_ID)
+        print('collecting aircraft profile: '+profile_ID)
         temp = aircraft_full_array
         newdata = load_profiles(file)
 
@@ -256,6 +283,7 @@ aircraft_filtered = aircraft_full_array.drop(columns=cols_to_drop)
 #--- Begin using MOPITT data
 MOPITT_downtime = []
 MERRA_missing = []
+MERRA_negQ = []
 coarse_filter = []
 fine_time_filter = []
 fine_spatial_filter = []
@@ -273,12 +301,11 @@ for profile in aircraft_filtered:
     profmo = name_meta[2]
     profdy = name_meta[3]
 
+    #---------------------------------
+    #--- MOPITT file check
     MOPITT_file = sorted(glob.glob(mopitt_folder+
                          str(name_meta[1])+str(name_meta[2])+'/'+
                          str(name_meta[2])+str(name_meta[3])+'/*.he5'))
-
-    #---------------------------------
-    #--- MOPITT spatiotemporal filters
 
     if MOPITT_file == [] :
         print('No MOPITT file for '+ profile)
@@ -286,6 +313,21 @@ for profile in aircraft_filtered:
         print('---------------')
         continue
 
+    #---------------------------------
+    #--- MERRA2 file check
+    MERRA_file = sorted(glob.glob(merra_folder +
+                         str(profyr)+str(profmo)+'/'+
+                         'svc_MERRA2_*.inst6_3d_ana_Np.' +
+                         str(name_meta[1])+str(name_meta[2]) +
+                         str(name_meta[3])+'.nc4'))
+
+    if MERRA_file == [] :
+        print('No MERRA file for '+ profile)
+        MERRA_missing.append(profile)
+        print('---------------')
+        continue
+
+    #---------------------------------
     #--- load the MOPITT data
     he5_load = h5py.File(MOPITT_file[0], mode='r')
 
@@ -293,6 +335,8 @@ for profile in aircraft_filtered:
     moplat = he5_load['/HDFEOS/SWATHS/MOP02/Geolocation Fields/Latitude'][:]
     moplon = he5_load['/HDFEOS/SWATHS/MOP02/Geolocation Fields/Longitude'][:]
 
+    #---------------------------------
+    #--- MOPITT spatiotemporal filters
     #--- coarse filter
     coarse_ibox = np.where((abs(moplat - proflat) < dlatmax)
                           &(abs(moplon - proflon) < dlonmax))[0]
@@ -321,11 +365,12 @@ for profile in aircraft_filtered:
     dthrs = abs(mopsecs[coarse_ibox]/3600. - 
                 (float(profhhmm[0]) + 
                  float(profhhmm[1])/60.))
-    mopitt_timefilter = np.where(dthrs < dthrsmax)
+
+    mopitt_timefilter = np.where(dthrs <= dthrsmax)
 
     if np.size(mopitt_timefilter) == 0 :
         print('All MOPITT data outside fine time threshold ( +/-' +
-               str(dlatmax) +') hhmm,  for '+ profile)
+               str(dthrsmax) +') hhmm,  for '+ profile)
         print('---------------')
         fine_time_filter.append(profile)
         continue
@@ -333,12 +378,14 @@ for profile in aircraft_filtered:
     #--- fine filter -->  spatial threshold
     mopitt_colocated = []
     dist_colocated = []
+    dist_collected = []
     for j in range(nbox):
         jpx = coarse_ibox[j]
         dist = distance(moplat[jpx], moplon[jpx], proflat, proflon)
 
-        # Check proximity constraints
-        if dist > distmax:
+        # Check proximity constraints (double-check time threshold)
+        if dist > distmax or dthrs[j] > dthrsmax:
+            dist_collected.append(float(dist))
             continue
         else:
             mopitt_colocated.append(coarse_ibox[j])
@@ -350,8 +397,6 @@ for profile in aircraft_filtered:
         print('---------------')
         fine_spatial_filter.append(profile)
         continue
-
-    print(np.mean(dist_colocated))
 
     #--- read all required HDF5 MOPITT data select on fine spatial threshold
     try:
@@ -377,6 +422,10 @@ for profile in aircraft_filtered:
         ak_rowsum = he5_load['/HDFEOS/SWATHS/MOP02/Data Fields/AveragingKernelRowSums'][mopitt_colocated]
         avkrn = he5_load['/HDFEOS/SWATHS/MOP02/Data Fields/RetrievalAveragingKernelMatrix'][mopitt_colocated]
         colm_avkrn = he5_load['/HDFEOS/SWATHS/MOP02/Data Fields/TotalColumnAveragingKernel'][mopitt_colocated]
+        missing_val = -9.99900000e+03
+        ak_rowsum[ak_rowsum == missing_val] = -9.9990
+        avkrn[avkrn == missing_val] = np.nan
+        colm_avkrn[colm_avkrn == missing_val] = np.nan
 
                                 
     except KeyError as e:
@@ -409,14 +458,11 @@ for profile in aircraft_filtered:
     # Calculate SNR (signal-to-noise ratio)
     snr5a = np.where(rad_uncy_5A > 0, rad_5A / rad_uncy_5A, -999.)
     snr6a = np.where(rad_uncy_6A > 0, rad_6A / rad_uncy_6A, -999.)
-#!!!!!!!!!!!!!!!!!!!!!!!!!!- is this correct?---------------------
-# ****** was written like this in IDL code
     snr6r = np.where(rad_uncy_6D > 0, rad_6A / rad_uncy_6D, -999.)
                                 
     # Mark nighttime (negative radiances) as invalid
     snr6a[rad_6A < 0.] = -999.
     snr6r[rad_6A < 0.] = -999.
-
 
     #---------------------------------
     #--- Build pressure profile array for interpolation
@@ -430,91 +476,93 @@ for profile in aircraft_filtered:
     # top level stops at 26 hPa
     sat_pressure_array[:,9] = 87.
 
-
-    print(sat_pressure_array)
-
     #---------------------------------
-    #--- Correct for surface pressures below 900 and 800
-    pressure_flag_calcs = np.full_like(sat_pressure_array, np.nan)
-    adj_pressure_array = np.full_like(sat_pressure_array, np.nan)
-
-    pressure_flag_calcs[:,9] = psfc[:]
-    for z in range (0, 9):
-        pressure_flag_calcs[:,z] = psfc[:] - prs[z]
-    print(pressure_flag_calcs)
-    #sys.exit()
-
-    #print(any(psfc-1600))
-    #if any(psfc-1600):
-    #    print('Surface pressure lower than 900 hPa, skipping for now: psurf=')
-    #    print('---------------')
-    #    continue
-
-    #---------------------------------
-    #--- process each matched pixel
-    # convert both retrieval and a priori profile to log-VMR
-
+    #--- Select retrieved profile and a priori
     rtv_vmrprof = np.column_stack((rtvsfvmr[:, 0], rtvprof[:,0:10,0]))
-    rtv_logprof = np.log10(rtv_vmrprof)
-
     ap_vmrprof = np.column_stack((apsfvmr[:, 0], approf[:,0:10,0]))
-    ap_logprof = np.log10(ap_vmrprof)
+
+    #---------------------------------
+    #--- Correct for MOPITT surface pressures below 900 and 800
+    #--- adjust pressure array, a priori, and retrieved profile
+    #--- column and matrix AK already have missing values in correct place.
+
+    if np.any(np.isnan(colm_avkrn)):
+        print('*** Adjusting for surface pressure < 900 hPa ***')
+        adj_pressure_array = sat_pressure_array.copy()
+        adj_ap_vmrprof = ap_vmrprof.copy()
+        adj_rtv_vmrprof = rtv_vmrprof.copy()
+
+        for z in range (0, 9):
+            pdiff = psfc[:] - prs[z]
+            adj_pressure_array[:,z] =  np.where(pdiff < 0, np.nan, adj_pressure_array[:,z])
+            adj_pressure_array[:,z] =  np.where((pdiff < 100) & (pdiff > 0), sat_pressure_array[:,0], adj_pressure_array[:,z])
+            adj_ap_vmrprof[:,z] =  np.where(pdiff < 0, np.nan, adj_ap_vmrprof[:,z])
+            adj_ap_vmrprof[:,z] =  np.where((pdiff < 100) & (pdiff > 0), ap_vmrprof[:,0], adj_ap_vmrprof[:,z])
+            adj_rtv_vmrprof[:,z] =  np.where(pdiff < 0, np.nan, adj_rtv_vmrprof[:,z])
+            adj_rtv_vmrprof[:,z] =  np.where((pdiff < 100) & (pdiff > 0), rtv_vmrprof[:,0], adj_rtv_vmrprof[:,z])
+
+        sat_pressure_array = adj_pressure_array
+
+        #---------------------------------
+        #--- convert both retrieval and a priori profile to log-VMR
+        rtv_logprof = np.log10(adj_rtv_vmrprof)
+        ap_logprof = np.log10(adj_ap_vmrprof)
+
+    else:
+        #---------------------------------
+        #--- convert both retrieval and a priori profile to log-VMR
+        rtv_logprof = np.log10(rtv_vmrprof)
+        ap_logprof = np.log10(ap_vmrprof)
 
 
     #---------------------------------
-    #--- use MERRA2 water vapor
-
-    MERRA_file = sorted(glob.glob(merra_folder +
-                         'svc_MERRA2_*.inst6_3d_ana_Np.' +
-                         str(name_meta[1])+str(name_meta[2]) +
-                         str(name_meta[3])+'.nc4'))
-
-    if MERRA_file == [] :
-        print('No MERRA file for '+ profile)
-        MERRA_missing.append(profile)
-        print('---------------')
-        continue
+    #--- load MERRA2 data
 
     (print(MERRA_file[0]))
 
     MERRA_in = xr.open_dataset(MERRA_file[0])
-    with nc.Dataset(MERRA_file[0], 'r') as ds:
-        lev = ds.variables['lev'][:]      # Pressure levels (42 levels, 1000-0.1 hPa)
-    #    lat = ds.variables['lat'][:]      # Latitude (361 points, -90 to 90)
-    #    lon = ds.variables['lon'][:]      # Longitude (576 points, -180 to 179.375)
-    #    pechum = ds.variables['QV'][:]   # Specific humidity (kg/kg), shape: (lon, lat, lev, time)
-                
-    nlev = len(lev)
+    spechum = MERRA_in['QV'] # Specific humidity (kg/kg), shape: (lon, lat, lev, time) 
 
-    print(nlev)
+    # Check for missing values
+    if np.any(spechum < 0.):
+        print(f"Missing value in specific humidity, skipping")
+        MERRA_negQ.append(profile)
+        continue       
 
-    sys.exit()
+    # Select nearest grid point to profile location
+    spechum_profile = spechum.sel(lat=proflat,lon=proflon, method="nearest")
+
+    # Calculate water vapor profile in vmr
+    vmrh2o = calc_h2o_vmr(spechum_profile, aircraft_filtered[profile].index.values)
+
+    #---------------------------------
+    #--- convert aircraft profile from
+    #--- dry vmr to moist vmr
+    moist_VMR = aircraft_filtered[profile].copy()
+    for jlev in range(len(moist_VMR)):
+       moist_VMR.iloc[jlev] = moist_VMR.iloc[jlev] * (1. - vmrh2o[jlev])
 
     #---------------------------------
     #--- adjust aircraft to 10 layers
     #--- calculate base column
     press_in = aircraft_filtered[profile].index
-# --- TODO
-    moist_VMR = aircraft_filtered[profile]
-# --- TODO
-    #print(moist_VMR)
-    air_vert_regrid = vertical_regrid(press_in, moist_VMR, sat_pressure_array)
-    air_logprof = np.log10(air_vert_regrid)
-    #print(air_logprof)
+    aircraft_vert_regrid = vertical_regrid(press_in, moist_VMR, sat_pressure_array)
+    aircraft_logprof = np.log10(aircraft_vert_regrid)
 
     #---------------------------------
     #--- calculate simulated column
     #--- i.e. smoothed aircraft column
-    # ---- TO DO
-    colm_sim = np.full_like(mopitt_colocated, np.nan)
-    simprof = np.full_like(air_logprof, np.nan)
-    sim_logprof = np.full_like(air_logprof, np.nan)
+    colm_sim = np.full_like(mopitt_colocated[:], 0)
+    sim_logprof = np.full_like(aircraft_logprof, np.nan)
 
     for d in range(len(mopitt_colocated)):
-        colm_sim[d] = apcolm[d] + colm_avkrn[d] @ (air_logprof[d] - ap_logprof[d])
-        sim_logprof[d] = ap_logprof[d] + avkrn[d] @ (air_logprof[d] - ap_logprof[d])
-    #sys.exit()
+        colm_sim[d] = np.nan_to_num(apcolm[d]) + np.nan_to_num(colm_avkrn[d]) @ (np.nan_to_num(aircraft_logprof[d]) - np.nan_to_num(ap_logprof[d]))
+        sim_logprof[d] = np.nan_to_num(ap_logprof[d]) + np.nan_to_num(avkrn[d]) @ (np.nan_to_num(aircraft_logprof[d]) - np.nan_to_num(ap_logprof[d]))
 
+    sim_logprof[sim_logprof == 0.] = -9.9990
+
+    #print(colm_sim)
+    #print(sim_logprof)
 
     # ========================================================================
     # Write out file
@@ -577,6 +625,11 @@ for profile in aircraft_filtered:
         metadata_line += f" {modisclrfrac[d]:9.4f}"
         metadata_line += f" {mopcldratio[d]:9.4f}"
 
+        # Replace NaN with numeric
+        np.nan_to_num(rtv_logprof, copy=False, nan=-9.9990)
+        np.nan_to_num(ap_logprof, copy=False, nan=-9.9990)
+        np.nan_to_num(aircraft_logprof, copy=False, nan=-9.9990)
+
         with open(outfile, 'a') as out_f:
             # Line 1: Metadata
             out_f.write(metadata_line + "\n")
@@ -598,7 +651,7 @@ for profile in aircraft_filtered:
 
             # Line 5: In-situ log(VMR) profile
             out_f.write(" ")
-            out_f.write(" ".join([f"{v:9.4f}" for v in air_logprof[d]]) + "\n")
+            out_f.write(" ".join([f"{v:9.4f}" for v in aircraft_logprof[d]]) + "\n")
     
             # Line 6: Averaging kernel row sums (sensitivity)
             out_f.write(" ")
