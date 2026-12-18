@@ -42,18 +42,21 @@ import sys  # for sys.exit()
 #--- all data (https://doi.org/10.5281/zenodo.20147785)
 #noaa_folder = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/sample_data/NOAA/'
 noaa_folder = '/home/buchholz/MOPITTv10/MOPITT_Validation/aircraft_profile_CO_data/NOAA/'
+#--- test with car (high altitude) and bne
 aircraft_files = sorted(glob.glob(noaa_folder+"/*/*.asc"))
 
-#--- MOPITTv10 file location
-mopitt_folder = '/MOPITT/V10T/Archive/L2/'
-#mopitt_folder = '/MOPITT/VALIDATION/ArchiveV10T/L2_9/'
+#--- MOPITTv10 files, 'V10T', 'V10J', 'V10N'
+#--- MOPITTv9 files, 'V9T', 'V9J', 'V9N'
+mopittversion = 'V10T'
+mopitt_folder = '/MOPITT/'+mopittversion+'/Archive/L2/'
 
 #--- MERRA2 file location
-#merra_folder = '/MOPITT/project/datasets/merra2-nc4/Rebecca/3D/'
 merra_folder = '/net/modeling2/IASI/MERRA/'
 
-#--- Outfile name template
-outfile_name_prefix = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/validation/validation_pairing/val_L2_v10.L2V19.9.2.'
+#--- Outfile name template v10
+outfile_name_prefix = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/validation/validation_pairing/val_L2_'+mopittversion+'.L2V28.0.1.'
+#--- Outfile name template v9
+#outfile_name_prefix = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/validation/validation_pairing/val_L2_'+mopittversion+'.L2V19.9.1.'
 
 #--- Filter thresholds
 #--- Minimum number of aircraft measurements in average profile
@@ -267,13 +270,32 @@ for file in aircraft_files:
 
 #---------------------------------
 #--- apply aircraft filters
-cols_to_drop = aircraft_full_meta.columns[
-                      (aircraft_full_meta.loc['N'] < nflaskmin) | 
-                      (aircraft_full_meta.loc['presmax'] < p_bot_thr) |
-                      (aircraft_full_meta.loc['presmin'] > p_top_thr) ]
+drop_cols = []
+for meas in aircraft_full_meta.columns.tolist():
+    site_acronym = meas.split('-')
 
-aircraft_meta_filtered = aircraft_full_meta.drop(columns=cols_to_drop)
-aircraft_filtered = aircraft_full_array.drop(columns=cols_to_drop)
+    #---- Adjust aircraft pressure range threshold for certain sites
+    if (site_acronym[0] == 'rta'):
+        p_top_thr = 500.
+        p_bot_thr = 700.
+
+    if (site_acronym[0] == 'sgp' or site_acronym[0] == 'lef' or site_acronym[0] == 'esp'):
+        p_top_thr = 550.
+        p_bot_thr = 850.
+
+    if ((aircraft_full_meta[meas].loc['N'] < nflaskmin) | 
+    (aircraft_full_meta[meas].loc['presmax'] < p_bot_thr) |
+    (aircraft_full_meta[meas].loc['presmin'] > p_top_thr) ):
+        drop_cols.append(meas)
+
+# Doesn't work with different thresholds for different sites
+#cols_to_drop = aircraft_full_meta.columns[
+#                      (aircraft_full_meta.loc['N'] < nflaskmin) | 
+#                      (aircraft_full_meta.loc['presmax'] < p_bot_thr) |
+#                      (aircraft_full_meta.loc['presmin'] > p_top_thr) ]
+
+aircraft_meta_filtered = aircraft_full_meta.drop(columns=drop_cols)
+aircraft_filtered = aircraft_full_array.drop(columns=drop_cols)
 
 #DEBUG
 #print('**************')
@@ -290,6 +312,7 @@ fine_spatial_filter = []
 compared_profile = []
 
 for profile in aircraft_filtered:
+
     print(profile)
     proflat = aircraft_meta_filtered[profile].loc['lat']
     proflon = aircraft_meta_filtered[profile].loc['lon']
@@ -300,6 +323,13 @@ for profile in aircraft_filtered:
     profyr = name_meta[1]
     profmo = name_meta[2]
     profdy = name_meta[3]
+
+    #--- adjust combined aircraft profile 
+    #--- layer definitions to mid-levels
+    press_in = aircraft_filtered[profile].index.to_numpy()
+    forwardmodel_lev_mid = press_in
+    forwardmodel_lev_mid = press_in - 0.5*(press_in-np.roll(press_in, 1))
+    forwardmodel_lev_mid[0] = 0.01
 
     #---------------------------------
     #--- MOPITT file check
@@ -473,8 +503,12 @@ for profile in aircraft_filtered:
     sat_pressure_array = np.full_like(colm_avkrn, np.nan)
     sat_pressure_array[:,0] = 900 + (psfc-900)/2
     sat_pressure_array[:,1:9] = prs[0:8] - 50
+    # 100 hPa retrieval represents layer from 100 hPa to 50 hPa (i.e. 70 and 100 hPa levels)
+    # V9 User Guide
     # top level stops at 26 hPa
-    sat_pressure_array[:,9] = 87.
+    #sat_pressure_array[:,9] = 87.
+    # 75 is halfway between 100 and 50 hPa
+    sat_pressure_array[:,9] = 75.
 
     #---------------------------------
     #--- Select retrieved profile and a priori
@@ -533,7 +567,11 @@ for profile in aircraft_filtered:
     spechum_profile = spechum.sel(lat=proflat,lon=proflon, method="nearest")
 
     # Calculate water vapor profile in vmr
-    vmrh2o = calc_h2o_vmr(spechum_profile, aircraft_filtered[profile].index.values)
+    #vmrh2o = calc_h2o_vmr(spechum_profile, aircraft_filtered[profile].index.values)
+    vmrh2o = calc_h2o_vmr(spechum_profile, forwardmodel_lev_mid)
+    #DEBUG
+    #print('**************')
+    #print(vmrh2o)
 
     #---------------------------------
     #--- convert aircraft profile from
@@ -544,10 +582,16 @@ for profile in aircraft_filtered:
 
     #---------------------------------
     #--- adjust aircraft to 10 layers
-    #--- calculate base column
-    press_in = aircraft_filtered[profile].index
-    aircraft_vert_regrid = vertical_regrid(press_in, moist_VMR, sat_pressure_array)
+    aircraft_vert_regrid = vertical_regrid(forwardmodel_lev_mid, moist_VMR, sat_pressure_array)
+    #--- calculate base profile
     aircraft_logprof = np.log10(aircraft_vert_regrid)
+
+    #DEBUG
+    #print('**************')
+    #print(sat_pressure_array)
+    #print(forwardmodel_lev_mid)
+    #print(aircraft_vert_regrid)
+    #print(aircraft_logprof)
 
     #---------------------------------
     #--- calculate simulated column
@@ -561,8 +605,11 @@ for profile in aircraft_filtered:
 
     sim_logprof[sim_logprof == 0.] = -9.9990
 
+    #DEBUG
+    #print('**************')
     #print(colm_sim)
     #print(sim_logprof)
+    #sys.exit()
 
     # ========================================================================
     # Write out file
@@ -667,8 +714,8 @@ for profile in aircraft_filtered:
 # ========================================================================
 print('####################################')
 print('Filtering resulted in removed comparisons for some aircraft profiles.')
-print('(1)    Aircraft profile filtering removed '+ str(cols_to_drop.shape[0]) + ' profiles')
-print(cols_to_drop.values)
+print('(1)    Aircraft profile filtering removed '+ str(len(drop_cols)) + ' profiles')
+print(drop_cols)
 print('(2)    Missing ' + str(len(MOPITT_downtime)) + ' MOPITT files, specifically corresponding with profiles: ')
 print(MOPITT_downtime)
 print('(2a)    Missing ' + str(len(MERRA_missing)) + ' MERRA files for moist air calcs, specifically corresponding with profiles: ')
@@ -687,4 +734,9 @@ print('####################################')
 # ========================================================================
 
 print('Compared ' + str(len(compared_profile)) + ' aircraft profiles out of a total of ' + str(len(aircraft_files)) + ' available.')
+
+with open(mopittversion + "comparedlist.txt", "a") as f:
+  f.write(str(compared_profile))
+
+
 

@@ -22,10 +22,22 @@ import sys  # for sys.exit()
 noaa_folder = '/home/buchholz/MOPITTv10/MOPITT_Validation/aircraft_profile_CO_data/NOAA/'
 aircraft_files = sorted(glob.glob(noaa_folder+"/*/*.asc"))
 
+#--- compared data
+validation_folder = '/home/buchholz/MOPITTv10/MOPITT_Validation/mopittv10_python/validation/'
+compared_files = pd.read_csv(validation_folder+'V10Tcomparedlist.txt', sep=',', header=None)
+
 # plot definitions
-profile_plot_name = '../images/noaa_all_profile.png'
-plot_color = 'royalblue'
-plot_title = 'Average aircraft profiles of CO from NOAA'
+#profile_plot_name = '../images/noaa_all_profile.png'
+#plot_color = 'royalblue'
+#plot_title = 'Average aircraft profiles of CO from NOAA'
+#---
+#profile_plot_name = '../images/noaa_compared_profile.png'
+#plot_color = 'skyblue'
+#plot_title = 'Average aircraft profiles of CO from NOAA'
+#---
+profile_plot_name = '../images/noaa_difference_profile.png'
+plot_color = 'slategrey'
+plot_title = 'Difference of average and compared CO profiles from NOAA'
 
 #out csv
 location_csv_name = 'NOAA_locations.csv'
@@ -119,8 +131,8 @@ def profile_plot(x,y,color_choice,label_string,linewidth,marker):
 
 count = 0
 
-#for file in aircraft_files[0:5]:
-for file in aircraft_files:
+for file in aircraft_files[0:5]:
+#for file in aircraft_files:
     profile_ID = get_location_name(file)
 
     if count == 0:
@@ -140,9 +152,41 @@ for file in aircraft_files:
         aircraft_full_meta = pd.concat([temp2, newdata2], axis=1)
 
 #DEBUG
-print('**************')
-print(aircraft_full_array)
-print(aircraft_full_meta)
+#print('**************')
+#print(aircraft_full_array)
+#print(aircraft_full_meta)
+
+
+count = 0
+for file in compared_files.iloc[0,0:5]:
+#for file in compared_files.iloc[0,:]:
+    file = file.replace('\'', '')
+    file = file.replace(' ', '')
+    print(file)
+    profile_ID = get_location_name(file)
+
+    if count == 0:
+        print('collecting first aircraft profile record: '+profile_ID)
+        compared_full_array = load_profiles(file)
+        compared_full_meta = load_meta(file)
+        count += 1
+    else:
+        print('collecting aircraft profile: '+profile_ID)
+        temp = compared_full_array
+        newdata = load_profiles(file)
+
+        temp2 = compared_full_meta
+        newdata2 = load_meta(file)
+
+        compared_full_array = pd.concat([temp, newdata], axis=1)
+        compared_full_meta = pd.concat([temp2, newdata2], axis=1)
+
+
+#DEBUG
+#print('**************')
+#print(compared_full_array)
+#print(compared_full_meta)
+
 
 # ========================================================================
 # save out location file
@@ -163,6 +207,10 @@ aircraft_mean = aircraft_full_array.mean(axis=1)
 aircraft_sd = aircraft_full_array.std(axis=1)
 num_prof = aircraft_full_array.shape[1]
 
+compared_mean = compared_full_array.mean(axis=1)
+compared_sd = compared_full_array.std(axis=1)
+num_comp_prof = compared_full_array.shape[1]
+
 # ========================================================================
 # plot profile
 # ========================================================================
@@ -171,10 +219,18 @@ plt.figure(figsize=(7,10))
 ax = plt.axes()
 ax.invert_yaxis()
 
-#------------| variable |------| pressure |---------
-profile_plot(aircraft_mean, aircraft_mean.index, plot_color,'Mean CO', 4,'-ok')
-ax.fill_betweenx(aircraft_mean.index, aircraft_mean - aircraft_sd, aircraft_mean + aircraft_sd, color=plot_color, alpha=0.2, label='1 SD')
+num = num_comp_prof
 
+#------------| variable |------| pressure |---------
+#--- All profiles
+#profile_plot(aircraft_mean, aircraft_mean.index, plot_color,'Mean CO', 4,'-ok')
+#ax.fill_betweenx(aircraft_mean.index, aircraft_mean - aircraft_sd, aircraft_mean + aircraft_sd, color=plot_color, alpha=0.2, label='1 SD')
+#--- Compared profiles
+#profile_plot(compared_mean, compared_mean.index, plot_color,'Mean CO', 4,'-ok')
+#ax.fill_betweenx(compared_mean.index, compared_mean - compared_sd, compared_mean + compared_sd, color=plot_color, alpha=0.2, label='1 SD')
+#--- Difference profiles
+#profile_plot(((aircraft_mean-compared_mean)/aircraft_mean), compared_mean.index, plot_color,'CO difference', 4,'-ok')
+profile_plot((aircraft_mean-compared_mean), compared_mean.index, plot_color,'CO difference', 4,'-ok')
 
 #titles
 plt.title(plot_title,fontsize=16)        
@@ -183,13 +239,14 @@ plt.ylabel('Pressure (hPa)',fontsize=14)
 ax.tick_params(axis='both', labelsize=14) 
 
 #axes
-plt.xlim(10,170)
+#plt.xlim(10,170)
+#plt.xlim(-10.5,10.5)
 
 # legend
 plt.legend(bbox_to_anchor=(0.98, 0.88),loc='lower right',fontsize=14)
 
 # extra information
-plt.text(0.72, 0.85, "N: "+str(num_prof),fontsize=14, transform=plt.gca().transAxes)
+#plt.text(0.72, 0.85, "N: "+str(num),fontsize=14, transform=plt.gca().transAxes)
 
 # background grid
 ax.yaxis.grid(color='lightgray', linestyle='dashed', linewidth=1)
