@@ -1,5 +1,5 @@
 # MOPITT V10 Validation
-Code developed for this project includes algorithms to validate version 10 MOPITT carbon monoxide (CO) retrievals against aircraft-measured profiles.
+Code developed for this project includes algorithms to validate version 10 MOPITT carbon monoxide (CO) retrievals against aircraft-measured profiles. The technical note associated with this codebase can be found at NCAR:
 
 To cite this codebase, please use:
 > **Code DOI**: 
